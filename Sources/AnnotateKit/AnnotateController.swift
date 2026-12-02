@@ -119,6 +119,7 @@ final class AnnotateController {
 
     /// One freeze-frame. Pixels stay out of observation; views read `frozenImage`.
     struct CapturedScreen {
+        let id: UUID
         let index: Int
         let capturedAt: Date
         let image: UIImage
@@ -184,6 +185,8 @@ final class AnnotateController {
     /// pin is open, the review bar otherwise. Stored and reassigned only when it changes, so the views
     /// that switch on it aren't invalidated by each keystroke of a comment or reply.
     private(set) var chrome: OverlayChrome = .review(count: 0)
+    private var pendingSend: CurrentNoteStore.Sending?
+    var canSend: Bool { chrome.canSend && pendingSend == nil }
     /// The stroke under the finger, in screen points; joins a pin when the finger lifts.
     private(set) var liveStroke: Stroke?
     private(set) var toast: Toast?
@@ -311,6 +314,7 @@ final class AnnotateController {
     func configure(options: AnnotateOptions, callerFile: String) {
         self.options = options
         self.callerFile = callerFile
+        restoreCurrentNotes()
         observeLifecycle()
         startPresence()
         resumeDelivery()
@@ -684,6 +688,7 @@ final class AnnotateController {
         } else if let position = annotations.firstIndex(where: { $0.id == id }) {
             annotations[position] = current.annotation
         }
+        persistCurrentNotes()
     }
 
     /// Esc: closes the card without saving; a reopened pin stays as it was.
@@ -900,15 +905,14 @@ final class AnnotateController {
         annotations.removeAll()
         attachmentImages.removeAll()
         screens = screens.filter { $0.key == currentScreen }
+        persistCurrentNotes()
     }
 
-    /// Gathers what's needed on the main actor, clears the pending pins at once, and renders, encodes
-    /// and writes the bundle off the main thread. The launcher reads "N comments sent" at once and
-    /// narrates delivery from there (`trackDelivery`). `keepAnnotating` keeps the frozen screen up
-    /// with the sent pins drawn on it, their badges following the agent's progress.
+    /// Keep current notes until their complete bundle is on disk.
     func send(keepAnnotating: Bool) {
         finishDraft()
-        guard chrome.canSend else {
+        guard pendingSend == nil else { return }
+        guard canSend else {
             showToast("Nothing to send yet")
             return
         }
@@ -942,6 +946,13 @@ final class AnnotateController {
             cropPadding: Self.cropPadding,
             attachments: attachmentImages.filter { outgoingIDs.contains($0.key) }.mapValues { $0.map(\.image) }
         )
+        let sending = CurrentNoteStore.Sending(id: job.sessionID, notes: annotations,
+                                               attachments: attachmentImages.mapValues { $0.map(\.id) })
+        pendingSend = sending
+        guard persistCurrentNotes() else {
+            pendingSend = nil
+            return
+        }
 
         // These pins are the ones the agent will report on; the previous Send's results are gone
         lastSend = SentBatch(sessionID: job.sessionID, output: job.outputDirectory, pins: outgoing, sentAt: Date())
@@ -951,15 +962,8 @@ final class AnnotateController {
         updateReportedStatuses([], acknowledged: [])
         cancelReply()
         closeNotes()
-        annotations.removeAll()
-        attachmentImages.removeAll()
-        if keepAnnotating {
-            screens = screens.filter { $0.key == currentScreen }
-            showsSentPins = true
-        } else {
-            screens.removeAll()
-            stop()
-        }
+        showsSentPins = false
+        if !keepAnnotating { stop() }
         // A new Send owns the pill: the previous one's write, tracking and holds must not narrate over it
         deliveryWrite?.cancel()
         deliveryTask?.cancel()
@@ -998,13 +1002,17 @@ final class AnnotateController {
             }
             guard !Task.isCancelled else { return }
             self.deliveryWrite = nil
-            if outcome.error != nil {
-                // The prompt is on the clipboard already; the pill says so instead of a toast
+            self.pendingSend = nil
+            if outcome.error != nil && !self.currentNoteStore.hasCompletedSend(sessionID) {
                 self.delivery = .notSaved
                 self.lastSendStage = .notSaved
                 self.clearDelivery(ifStill: .notSaved, after: LauncherStatus.finalHold)
+                self.persistCurrentNotes()
                 return
             }
+            self.removeSentNotes(sending)
+            self.showsSentPins = keepAnnotating && self.isActive
+            self.persistCurrentNotes()
             if self.agent == nil {
                 // Nothing is listening: say so now rather than after `unclaimedAfter`. Tracking still
                 // runs, so an agent that connects in time picks it up and narrates over this.
@@ -1014,6 +1022,45 @@ final class AnnotateController {
             }
             self.trackDelivery(id: job.sessionID, in: job.outputDirectory)
         }
+    }
+
+    private var currentNoteStore: CurrentNoteStore { CurrentNoteStore(output: outputDirectory()) }
+
+    @discardableResult
+    private func persistCurrentNotes() -> Bool {
+        do {
+            try currentNoteStore.save(notes: annotations, screens: screens, attachments: attachmentImages,
+                                      sending: pendingSend)
+            return true
+        } catch {
+            showToast("Couldn't save current notes")
+            print("AnnotateKit: couldn't save current notes: \(error)")
+            return false
+        }
+    }
+
+    private func restoreCurrentNotes() {
+        do {
+            guard let saved = try currentNoteStore.load() else { return }
+            screens = saved.screens
+            attachmentImages = saved.attachments
+            annotations = saved.notes
+            if saved.reconciledSend { persistCurrentNotes() }
+        } catch {
+            showToast("Couldn't restore current notes")
+            print("AnnotateKit: couldn't restore current notes: \(error)")
+        }
+    }
+
+    private func removeSentNotes(_ sending: CurrentNoteStore.Sending) {
+        annotations.removeAll { note in
+            sending.containsUnchanged(note, attachmentIDs: attachmentImages[note.id]?.map(\.id) ?? [])
+        }
+        let currentIDs = Set(annotations.map(\.id))
+        attachmentImages = attachmentImages.filter { currentIDs.contains($0.key) }
+        for index in annotations.indices { annotations[index].index = index + 1 }
+        let pinned = Set(annotations.map(\.screen))
+        screens = screens.filter { $0.key == currentScreen || pinned.contains($0.key) }
     }
 
     private func playHaptic(_ haptic: DeliveryHaptic) {
@@ -1271,7 +1318,7 @@ final class AnnotateController {
             frozenImage = revisited.image
         } else {
             let index = (screens.keys.max() ?? 0) + 1
-            screens[index] = CapturedScreen(index: index, capturedAt: Date(), image: image, thumbnail: thumbnail, scroll: scroll)
+            screens[index] = CapturedScreen(id: UUID(), index: index, capturedAt: Date(), image: image, thumbnail: thumbnail, scroll: scroll)
             currentScreen = index
             frozenImage = image
         }
@@ -1299,9 +1346,14 @@ final class AnnotateController {
             result.screen = target
             return result
         }
+        var didMove = false
         for position in annotations.indices {
-            if let pin = moved(annotations[position]) { annotations[position] = pin }
+            if let pin = moved(annotations[position]) {
+                annotations[position] = pin
+                didMove = true
+            }
         }
+        if didMove { persistCurrentNotes() }
         if var sent = lastSend {
             sent.pins = sent.pins.map { moved($0) ?? $0 }
             lastSend = sent
@@ -1414,6 +1466,7 @@ final class AnnotateController {
         pin.source = enclosing?.source ?? SourceResolver.resolve(frame: drawn, in: registered)
         pin.nearbyText = ScreenOutline.nearbyText(for: pin.frame.cgRect, in: elements(for: pin.screen), excluding: pin.element?.label)
         annotations[position] = pin
+        persistCurrentNotes()
     }
 
     // MARK: Scan readiness
@@ -1597,6 +1650,7 @@ final class AnnotateController {
         for position in annotations.indices {
             annotations[position].index = position + 1
         }
+        persistCurrentNotes()
     }
 
     /// How long status.json is polled after a Send (the existing cap). Past it the agent is

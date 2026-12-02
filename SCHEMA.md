@@ -26,6 +26,7 @@ decode them without UIKit.
   agents/<pid>.json        one heartbeat per running `annotate` process
   hub.json                 which process merges presence and mirrors devices
   app.json                 device only: the running build (AppBeacon)
+  current/                 app-local unsent notes and images (private format)
   sessions/<id>/
     session.json           the bundle (AnnotationSession); written LAST, so its presence = complete
     prompt.md              the message for the agent

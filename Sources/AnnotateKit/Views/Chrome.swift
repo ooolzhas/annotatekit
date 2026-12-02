@@ -419,7 +419,7 @@ struct ReviewBar: View {
     static let countPadding: CGFloat = 16
 
     var body: some View {
-        let canSend = controller.chrome.canSend
+        let canSend = controller.canSend
 
         // One glass group (design choice): pressing one piece makes it swell into its neighbours
         AnnotateGlassGroup(spacing: Self.spacing) {
