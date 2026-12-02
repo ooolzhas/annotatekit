@@ -150,6 +150,13 @@ final class OverlayHostingController: UIHostingController<OverlayRoot> {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        #if compiler(>=6.4.2)
+        if #available(iOS 27.1, *) {
+            view.addInteraction(UIHingeInteraction { [weak controller] _, update in
+                controller?.hinge = update.hinge.map(CaptureContext.Hinge.init)
+            })
+        }
+        #endif
         keyboardProbe.isHidden = true
         keyboardProbe.isUserInteractionEnabled = false
         keyboardProbe.translatesAutoresizingMaskIntoConstraints = false

@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+- Include the device model, orientation, and available foldable display and hinge information for each captured screen.
+
 ## [1.0.0] - 2026-11-03
 
 First stable release: the public API (`Annotate.install`, `AnnotateOptions`, `AnnotateBridge`, the CLI
