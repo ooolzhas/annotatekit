@@ -122,6 +122,7 @@ final class AnnotateController {
         let index: Int
         let capturedAt: Date
         let image: UIImage
+        let context: CaptureContext
         /// Tiny grayscale sample, to recognize this screen when annotate mode starts on it again.
         let thumbnail: [UInt8]?
         /// Visible-text outline; nil until first needed (see `elements(for:)`).
@@ -157,6 +158,7 @@ final class AnnotateController {
 
     private(set) var bounds: CGRect = .zero
     private(set) var safeInsets: UIEdgeInsets = .zero
+    @ObservationIgnored var hinge: CaptureContext.Hinge?
 
     // MARK: State
 
@@ -924,14 +926,15 @@ final class AnnotateController {
         let pinnedScreens = Set(outgoing.map(\.screen))
         let captures = screens.keys.sorted().filter(pinnedScreens.contains).compactMap { index -> SendJob.Capture? in
             guard let captured = screens[index] else { return nil }
-            return SendJob.Capture(index: index, capturedAt: captured.capturedAt, image: captured.image, elements: elements(for: index))
+            return SendJob.Capture(index: index, capturedAt: captured.capturedAt, image: captured.image,
+                                   context: captured.context, elements: elements(for: index))
         }
         let outgoingIDs = Set(outgoing.map(\.id))
         let appWindow = ElementScanner.appWindows(excluding: window).first
         let job = SendJob(
             sessionID: SessionWriter.makeSessionID(),
             app: .current(installFile: callerFile),
-            device: .current(window: appWindow ?? window),
+            device: captures.first?.context.device ?? .current(window: appWindow ?? window),
             captures: captures,
             annotations: outgoing,
             outputDirectory: outputDirectory(),
@@ -1259,19 +1262,25 @@ final class AnnotateController {
             return
         }
         let thumbnail = Snapshotter.grayThumbnail(of: image)
+        let appWindow = ElementScanner.appWindows(excluding: window).first { $0.windowLevel == .normal }
+        let context = CaptureContext.current(window: appWindow ?? window, hinge: hinge)
         let scroll = ScrollProbe.mainScrollView(excluding: window).map {
             ScrollMark(view: $0, offset: $0.contentOffset, frame: $0.convert($0.bounds, to: nil))
         }
         var pinned = Set(annotations.map(\.screen))
         if showsSentPins, let lastSend { pinned.formUnion(lastSend.pins.map(\.screen)) }
         screens = screens.filter { pinned.contains($0.key) }
-        let candidates = screens.values.compactMap { screen in screen.thumbnail.map { (index: screen.index, pixels: $0) } }
+        let candidates = screens.values.compactMap { screen -> (index: Int, pixels: [UInt8])? in
+            guard screen.context.matchesLayout(of: context), let pixels = screen.thumbnail else { return nil }
+            return (screen.index, pixels)
+        }
         if let thumbnail, let index = ScreenMatch.match(thumbnail, among: candidates), let revisited = screens[index] {
             currentScreen = index
             frozenImage = revisited.image
         } else {
             let index = (screens.keys.max() ?? 0) + 1
-            screens[index] = CapturedScreen(index: index, capturedAt: Date(), image: image, thumbnail: thumbnail, scroll: scroll)
+            screens[index] = CapturedScreen(index: index, capturedAt: Date(), image: image,
+                                            context: context, thumbnail: thumbnail, scroll: scroll)
             currentScreen = index
             frozenImage = image
         }
@@ -1282,9 +1291,10 @@ final class AnnotateController {
     /// content scrolled since, onto the screen now showing — as long as they're still on it. Pins
     /// scrolled out of view stay on their own screen and come back when it's scrolled to again.
     private func followScroll(into target: Int, bounds: CGRect) {
-        guard let mark = screens[target]?.scroll, let view = mark.view else { return }
+        guard let context = screens[target]?.context, let mark = screens[target]?.scroll, let view = mark.view else { return }
         let moves: [Int: CGPoint] = screens.reduce(into: [:]) { result, entry in
-            guard entry.key != target, let other = entry.value.scroll, other.view === view else { return }
+            guard entry.key != target, entry.value.context.matchesLayout(of: context),
+                  let other = entry.value.scroll, other.view === view else { return }
             result[entry.key] = CGPoint(x: other.offset.x - mark.offset.x, y: other.offset.y - mark.offset.y)
         }
         guard !moves.isEmpty else { return }

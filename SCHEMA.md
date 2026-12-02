@@ -29,6 +29,7 @@ decode them without UIKit.
   sessions/<id>/
     session.json           the bundle (AnnotationSession); written LAST, so its presence = complete
     prompt.md              the message for the agent
+    capture-context.json   optional device and pose details for each captured screen
     screens/<n>.png        1x screen; <n>-annotated.png with numbered markers; <n>@3x.png (opt-in)
     crops/<pin>.png        native-resolution crop around each pin
     attachments/<pin>-<k>.jpg   reference images picked on the comment card
@@ -43,7 +44,7 @@ Session ids are sortable UTC timestamps plus a short suffix: `20261028-141502-a1
 
 | File | Written by | Read by |
 |---|---|---|
-| `session.json`, `prompt.md`, images, `replies.json` | the app | the agent side |
+| `session.json`, `prompt.md`, `capture-context.json`, images, `replies.json` | the app | the agent side |
 | `status.json` | the agent side (`annotate status`/`resolve`/`dismiss`/`ask`, MCP tools) | the app |
 | `agents/`, `agent.json`, `hub.json` | `annotate` processes | the app (`agent.json`), other `annotate` processes |
 
@@ -78,6 +79,15 @@ Session ids are sortable UTC timestamps plus a short suffix: `20261028-141502-a1
 | `nearbyText` | [String] | visible text around the frame, nearest first |
 | `crop` | String, optional | path of the crop |
 | `attachments` | [String], optional | paths of reference images |
+
+## capture-context.json
+
+An optional array of `{screen, context}` records. Each `screen` matches a `Screen.index` in
+`session.json`. The `context` contains `device` (a `DeviceInfo` recorded at capture time) and
+`hardwareIdentifier` (the product type, such as `iPhone19,4`). When available, it also includes
+`display` (`inner` or `outer`), `hinge` (`position` and optional `angleDegrees`), and `foldAxis`
+(`horizontal` or `vertical`). Consumers should accept bundles without this file or any of the
+optional foldable fields. The prompt includes a readable summary for each screen.
 
 ## prompt.md
 

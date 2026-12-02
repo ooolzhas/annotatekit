@@ -17,6 +17,7 @@ struct SendJob: @unchecked Sendable {
         let index: Int
         let capturedAt: Date
         let image: UIImage
+        let context: CaptureContext
         let elements: [ScreenElement]
     }
 
@@ -47,6 +48,11 @@ extension BundleRenderer {
     /// JPEG quality for reference-image attachments (plan value): photos stay small, detail stays legible.
     private static let attachmentQuality: CGFloat = 0.85
 
+    private struct ScreenContextRecord: Codable {
+        let screen: Int
+        let context: CaptureContext
+    }
+
     /// `progress` gets how many notes are written so far after each one, off the main thread; the
     /// hint line counts them ("Sending notes · 1/4").
     static func write(_ job: SendJob, progress: @Sendable (Int) -> Void = { _ in }) -> SendOutcome {
@@ -54,11 +60,13 @@ extension BundleRenderer {
         var images: [String: Data] = [:]
         var annotations = job.annotations
         var screens: [Screen] = []
+        var contexts: [ScreenContextRecord] = []
         var written = 0
 
         for capture in job.captures {
             let positions = annotations.indices.filter { annotations[$0].screen == capture.index }
             guard !positions.isEmpty else { continue }
+            contexts.append(ScreenContextRecord(screen: capture.index, context: capture.context))
             var screen = Screen(
                 index: capture.index,
                 capturedAt: capture.capturedAt,
@@ -109,9 +117,14 @@ extension BundleRenderer {
             annotations: annotations
         )
         let sessionDirectory = SessionInbox.sessionDirectory(session.id, in: job.outputDirectory)
-        let prompt = PromptRenderer.render(session, sessionPath: sessionDirectory.path, completion: job.completionNote, detail: job.promptDetail)
+        var prompt = PromptRenderer.render(session, sessionPath: sessionDirectory.path, completion: job.completionNote, detail: job.promptDetail)
+        if !contexts.isEmpty {
+            let descriptions = contexts.map { "- Screen \($0.screen): \($0.context.summary)" }
+            prompt += "\n\n## Capture context\n\n" + descriptions.joined(separator: "\n") + "\n"
+        }
 
         do {
+            if !contexts.isEmpty { images["capture-context.json"] = try AnnotationSession.encoder.encode(contexts) }
             try SessionWriter.write(SessionBundle(session: session, images: images), prompt: prompt, to: job.outputDirectory)
         } catch {
             return SendOutcome(prompt: prompt, pinCount: annotations.count, error: error.localizedDescription)
