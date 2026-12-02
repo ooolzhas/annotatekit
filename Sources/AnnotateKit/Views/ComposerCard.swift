@@ -501,7 +501,7 @@ struct ComposerCard: View {
     /// `image` scaled so its shorter side is `tilePixels` (the tile fills a square), or `image` itself
     /// when it is already that small. Drawn from the decoded copy, not the photo, so it costs a
     /// small redraw rather than a second decode.
-    nonisolated private static func tileThumbnail(of image: UIImage, tilePixels: CGFloat) -> UIImage {
+    nonisolated static func tileThumbnail(of image: UIImage, tilePixels: CGFloat) -> UIImage {
         let shorter = min(image.size.width, image.size.height)
         guard shorter > tilePixels, tilePixels > 0 else { return image }
         let factor = tilePixels / shorter
