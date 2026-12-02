@@ -133,10 +133,9 @@ final class OverlayHostingController: UIHostingController<OverlayRoot> {
         self.controller = controller
         super.init(rootView: OverlayRoot(controller: controller))
         view.backgroundColor = .clear
-        // No keyboard avoidance: it slid the whole overlay, frozen image and pins included, up by
-        // ~140 pt under the comment keyboard, so taps landed on what was really lower on screen.
-        // The card and toolbar move above the keyboard themselves (`keyboardTop`).
-        safeAreaRegions = .container
+        // The canvas uses full-window coordinates. SwiftUI's container safe area shifts it on Duo.
+        // The controller positions the toolbar and comment card using UIKit's safe area and keyboard guide.
+        safeAreaRegions = []
     }
 
     @available(*, unavailable)

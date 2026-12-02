@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- Keep the annotation canvas aligned with the frozen screenshot on iPhone Duo.
+
 ## [1.0.0] - 2026-11-03
 
 First stable release: the public API (`Annotate.install`, `AnnotateOptions`, `AnnotateBridge`, the CLI
